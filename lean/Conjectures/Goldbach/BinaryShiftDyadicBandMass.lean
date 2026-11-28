@@ -347,4 +347,159 @@ lemma target_of_error_bound
   have hconst : (1 / 8 : ℝ) = (1 / 4 : ℝ) / 2 := by norm_num
   simpa [hconst] using herr
 
+/-! ### Error decomposition over the shift band -/
+
+/-- Signed error of the model main term on the shift band. -/
+noncomputable def errSum (k : ℕ) : ℝ :=
+  ∑ e ∈ shiftBand k, (R (2 ^ k - 2 ^ e) - mainTerm (2 ^ k - 2 ^ e))
+
+/-- Negative part of the error sum. -/
+noncomputable def negErr (k : ℕ) : ℝ := max 0 (-(errSum k))
+
+lemma errSum_eq (k : ℕ) :
+    errSum k = (∑ e ∈ shiftBand k, R (2 ^ k - 2 ^ e))
+      - ∑ e ∈ shiftBand k, mainTerm (2 ^ k - 2 ^ e) := by
+  unfold errSum
+  rw [Finset.sum_sub_distrib]
+
+lemma sum_R_eq_main_add_errSum (k : ℕ) :
+    (∑ e ∈ shiftBand k, R (2 ^ k - 2 ^ e))
+      = (∑ e ∈ shiftBand k, mainTerm (2 ^ k - 2 ^ e)) + errSum k := by
+  unfold errSum
+  rw [← Finset.sum_add_distrib]
+  exact Finset.sum_congr rfl fun e _ => by ring
+
+lemma negErr_nonneg (k : ℕ) : 0 ≤ negErr k := le_max_left 0 _
+
+lemma neg_err_le_negErr (k : ℕ) : -(errSum k) ≤ negErr k := le_max_right 0 _
+
+lemma negErr_eq_zero_of_nonneg {k : ℕ} (h : 0 ≤ errSum k) : negErr k = 0 := by
+  unfold negErr
+  rw [max_eq_left]
+  linarith
+
+/-- **One-sided reduction.** It suffices that the *negative part* of the signed
+error sum is at most `(1/8)·|I|·2^k`; no upper bound on the positive part is
+needed. -/
+lemma target_of_negErr_bound
+    (h : ∀ᶠ k in Filter.atTop,
+      negErr k ≤ (1 / 8 : ℝ) * ((shiftBand k).card : ℝ) * (2 : ℝ) ^ k) :
+    ∃ c : ℝ, 0 < c ∧ ∃ K : ℕ, ∀ k ≥ K,
+      c * ((shiftBand k).card : ℝ) * (2 : ℝ) ^ k
+        ≤ ∑ e ∈ shiftBand k, R (2 ^ k - 2 ^ e) := by
+  obtain ⟨K₀, hK₀⟩ := Filter.eventually_atTop.mp h
+  refine ⟨1 / 8, by norm_num, max 8 K₀, ?_⟩
+  intro k hk
+  have hk8 : 8 ≤ k := le_trans (le_max_left _ _) hk
+  have hkK : K₀ ≤ k := le_trans (le_max_right _ _) hk
+  have hmain := mainTerm_sum_lower k hk8
+  have hbound := hK₀ k hkK
+  have hneg : -(errSum k) ≤ (1 / 8 : ℝ) * ((shiftBand k).card : ℝ) * (2 : ℝ) ^ k :=
+    le_trans (neg_err_le_negErr k) hbound
+  have hsum := sum_R_eq_main_add_errSum k
+  nlinarith
+
+/-- Consequence of `target_of_negErr_bound`: a nonnegative error sum for all
+large `k` implies the frozen shape. -/
+lemma target_of_errSum_nonneg
+    (h : ∀ᶠ k in Filter.atTop, 0 ≤ errSum k) :
+    ∃ c : ℝ, 0 < c ∧ ∃ K : ℕ, ∀ k ≥ K,
+      c * ((shiftBand k).card : ℝ) * (2 : ℝ) ^ k
+        ≤ ∑ e ∈ shiftBand k, R (2 ^ k - 2 ^ e) := by
+  refine target_of_negErr_bound ?_
+  filter_upwards [h] with k hk
+  rw [negErr_eq_zero_of_nonneg hk]
+  positivity
+
+/-! ### Per-shift defect interfaces -/
+
+/-- The model main term in the simplified local-factor form used by the cut
+proposal: `main(m) = if 3 ∣ m then 4m/3 else m/2`. -/
+lemma mainTerm_eq_main (m : ℕ) :
+    mainTerm m = (if 3 ∣ m then (4 : ℝ) * (m : ℝ) / 3 else (m : ℝ) / 2) := by
+  unfold mainTerm
+  rw [singSeries_three_eq]
+  unfold localFactor
+  split_ifs with h
+  · norm_num
+  · norm_num
+    ring
+
+/-- Per-shift defect: how much the model main term exceeds the true mass. -/
+noncomputable def defect (k e : ℕ) : ℝ :=
+  mainTerm (2 ^ k - 2 ^ e) - R (2 ^ k - 2 ^ e)
+
+/-- Total positive defect over the shift band. -/
+noncomputable def defectSum (k : ℕ) : ℝ :=
+  ∑ e ∈ shiftBand k, max 0 (defect k e)
+
+lemma defectSum_nonneg (k : ℕ) : 0 ≤ defectSum k :=
+  Finset.sum_nonneg fun e _ => le_max_left 0 _
+
+lemma negErr_le_defectSum (k : ℕ) : negErr k ≤ defectSum k := by
+  unfold negErr errSum defectSum
+  have hflip : -(∑ e ∈ shiftBand k, (R (2 ^ k - 2 ^ e) - mainTerm (2 ^ k - 2 ^ e)))
+      = ∑ e ∈ shiftBand k, (mainTerm (2 ^ k - 2 ^ e) - R (2 ^ k - 2 ^ e)) := by
+    rw [← Finset.sum_neg_distrib]
+    exact Finset.sum_congr rfl fun e _ => by ring
+  rw [hflip]
+  have hmax : max 0 (∑ e ∈ shiftBand k, (mainTerm (2 ^ k - 2 ^ e) - R (2 ^ k - 2 ^ e)))
+      ≤ ∑ e ∈ shiftBand k, max 0 (mainTerm (2 ^ k - 2 ^ e) - R (2 ^ k - 2 ^ e)) := by
+    apply max_le
+    · apply Finset.sum_nonneg
+      intro e _
+      exact le_max_left 0 _
+    · apply Finset.sum_le_sum
+      intro e _
+      exact le_max_right 0 _
+  simpa [defect] using hmax
+
+/-- **Defect-sum reduction.** It suffices that the total positive defect over
+the band is at most `(1/8)·|I|·2^k`. -/
+lemma target_of_defectSum_bound
+    (h : ∀ᶠ k in Filter.atTop,
+      defectSum k ≤ (1 / 8 : ℝ) * ((shiftBand k).card : ℝ) * (2 : ℝ) ^ k) :
+    ∃ c : ℝ, 0 < c ∧ ∃ K : ℕ, ∀ k ≥ K,
+      c * ((shiftBand k).card : ℝ) * (2 : ℝ) ^ k
+        ≤ ∑ e ∈ shiftBand k, R (2 ^ k - 2 ^ e) := by
+  obtain ⟨K₀, hK₀⟩ := Filter.eventually_atTop.mp h
+  refine ⟨1 / 8, by norm_num, max 8 K₀, ?_⟩
+  intro k hk
+  have hk8 : 8 ≤ k := le_trans (le_max_left _ _) hk
+  have hkK : K₀ ≤ k := le_trans (le_max_right _ _) hk
+  have hmain := mainTerm_sum_lower k hk8
+  have hbound := hK₀ k hkK
+  have hneg : -(errSum k) ≤ (1 / 8 : ℝ) * ((shiftBand k).card : ℝ) * (2 : ℝ) ^ k :=
+    le_trans (neg_err_le_negErr k) (le_trans (negErr_le_defectSum k) hbound)
+  have hsum := sum_R_eq_main_add_errSum k
+  nlinarith
+
+/-- **Pointwise reduction.** It suffices to bound every single per-shift defect
+by `(1/8)·2^k` (a stronger but clean analytic target). -/
+lemma target_of_pointwise_defect
+    (h : ∀ᶠ k in Filter.atTop,
+      ∀ e ∈ shiftBand k, defect k e ≤ (1 / 8 : ℝ) * (2 : ℝ) ^ k) :
+    ∃ c : ℝ, 0 < c ∧ ∃ K : ℕ, ∀ k ≥ K,
+      c * ((shiftBand k).card : ℝ) * (2 : ℝ) ^ k
+        ≤ ∑ e ∈ shiftBand k, R (2 ^ k - 2 ^ e) := by
+  obtain ⟨K₀, hK₀⟩ := Filter.eventually_atTop.mp h
+  refine ⟨1 / 8, by norm_num, max 8 K₀, ?_⟩
+  intro k hk
+  have hk8 : 8 ≤ k := le_trans (le_max_left _ _) hk
+  have hkK : K₀ ≤ k := le_trans (le_max_right _ _) hk
+  have hmain := mainTerm_sum_lower k hk8
+  have hterm : ∀ e ∈ shiftBand k, defect k e ≤ (1 / 8 : ℝ) * (2 : ℝ) ^ k := hK₀ k hkK
+  have hsum_defect : (∑ e ∈ shiftBand k, defect k e)
+      ≤ ((shiftBand k).card : ℝ) * ((1 / 8 : ℝ) * (2 : ℝ) ^ k) := by
+    calc ∑ e ∈ shiftBand k, defect k e
+        ≤ ∑ _e ∈ shiftBand k, (1 / 8 : ℝ) * (2 : ℝ) ^ k := Finset.sum_le_sum hterm
+      _ = ((shiftBand k).card : ℝ) * ((1 / 8 : ℝ) * (2 : ℝ) ^ k) := by
+          simp [Finset.sum_const, mul_comm]
+  have hdefeq : (∑ e ∈ shiftBand k, defect k e)
+      = (∑ e ∈ shiftBand k, mainTerm (2 ^ k - 2 ^ e))
+        - ∑ e ∈ shiftBand k, R (2 ^ k - 2 ^ e) := by
+    unfold defect
+    rw [Finset.sum_sub_distrib]
+  nlinarith
+
 end
